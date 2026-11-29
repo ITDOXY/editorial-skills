@@ -318,16 +318,71 @@ def atomic_json(path, value):
             temporary.unlink()
 
 
+def object_state(project, relative):
+    path = safe_path(project, relative)
+    if not path.exists():
+        return {'kind': 'absent'}
+    if path.is_file():
+        return {'kind': 'file', 'sha256': sha(path)}
+    if not path.is_dir():
+        raise Invalid('Recovery object must be a regular file or directory')
+    entries = []
+    for child in sorted(path.rglob('*')):
+        safe_path(project, child.relative_to(project).as_posix())
+        name = child.relative_to(path).as_posix()
+        if child.is_file():
+            entries.append((name, 'file', sha(child)))
+        elif child.is_dir():
+            entries.append((name, 'directory'))
+        else:
+            raise Invalid('Special recovery object is not permitted')
+    digest = hashlib.sha256(json.dumps(entries, ensure_ascii=False,
+                                       separators=(',', ':')).encode('utf-8')).hexdigest()
+    return {'kind': 'directory', 'sha256': digest}
+
+
+def checked_backup(project, info):
+    if not isinstance(info, dict) or set(info) != {'schema_version', 'backup', 'entries'}:
+        raise Invalid('Unverifiable recovery journal: versioned backup metadata required')
+    if type(info['schema_version']) is not int or info['schema_version'] != 1:
+        raise Invalid('Unsupported recovery journal version')
+    states = info['entries']
+    if not isinstance(states, list) or len(states) != len(ROOTS) + 1:
+        raise Invalid('Incomplete recovery state description')
+    for state in states:
+        if not isinstance(state, dict) or state.get('kind') not in ('absent', 'file', 'directory'):
+            raise Invalid('Invalid recovery state description')
+        keys = {'kind'} if state['kind'] == 'absent' else {'kind', 'sha256'}
+        if set(state) != keys or ('sha256' in state and
+                (not isinstance(state['sha256'], str) or
+                 not re.fullmatch(r'[a-f0-9]{64}', state['sha256']))):
+            raise Invalid('Invalid recovery state checksum')
+    name = info['backup']
+    if (not isinstance(name, str) or not name.startswith('.agents/editorial-backup-') or
+            len(PurePosixPath(name).parts) != 2 or
+            len(PurePosixPath(name).name) <= len('editorial-backup-')):
+        raise Invalid('Invalid transaction backup path')
+    backup = safe_path(project, name)
+    if not backup.is_dir():
+        raise Invalid('Recovery backup is missing or has the wrong type')
+    expected = {str(i) for i, state in enumerate(states) if state['kind'] != 'absent'}
+    if {path.name for path in backup.iterdir()} != expected:
+        raise Invalid('Recovery backup is incomplete or has unexpected objects')
+    for index, state in enumerate(states):
+        if object_state(project, name + '/' + str(index)) != state:
+            raise Invalid('Recovery backup type or checksum mismatch')
+    return backup, states
+
+
 def _recover(project):
     journal = safe_path(project, JOURNAL)
     if not journal.exists():
         raise Invalid('No unfinished transaction')
     info = read_json(journal)
-    # Only a direct transaction child is accepted, never an arbitrary restore path.
-    backup_name = info.get('backup', '')
-    if not backup_name.startswith('.agents/editorial-backup-') or len(PurePosixPath(backup_name).parts) != 2:
-        raise Invalid('Invalid transaction backup path')
-    backup = safe_path(project, backup_name)
+    backup, states = checked_backup(project, info)
+    # Validate every current target before the first destructive operation.
+    for relative in ROOTS + (LOCK,):
+        object_state(project, relative)
     for index, relative in enumerate(ROOTS + (LOCK,)):
         target = safe_path(project, relative)
         saved = safe_path(backup, str(index))
@@ -335,12 +390,16 @@ def _recover(project):
             shutil.rmtree(target)
         elif target.exists():
             target.unlink()
-        if saved.is_dir():
+        if states[index]['kind'] == 'directory':
             shutil.copytree(saved, target)
-        elif saved.is_file():
+        elif states[index]['kind'] == 'file':
             shutil.copy2(saved, target)
-    journal.unlink()
+    if any(object_state(project, relative) != state
+           for relative, state in zip(ROOTS + (LOCK,), states)):
+        raise Invalid('Restored state verification failed; recovery evidence retained')
+    # Keep the journal when backup cleanup fails, including partial cleanup.
     shutil.rmtree(backup)
+    journal.unlink()
     return 'restored'
 
 @exclusive
@@ -368,6 +427,7 @@ def install(project, source, adopt=None, _identity=None):
     agents = safe_path(project, '.agents')
     agents.mkdir(exist_ok=True)
     safe_path(project, '.agents/skills').mkdir(exist_ok=True)
+    states = [object_state(project, relative) for relative in ROOTS + (LOCK,)]
     backup = Path(tempfile.mkdtemp(prefix='editorial-backup-', dir=agents))
     try:
         for index, relative in enumerate(ROOTS + (LOCK,)):
@@ -377,7 +437,13 @@ def install(project, source, adopt=None, _identity=None):
                 shutil.copytree(original, saved)
             elif original.exists():
                 shutil.copy2(original, saved)
-        atomic_json(safe_path(project, JOURNAL), {'backup': backup.relative_to(project).as_posix()})
+        info = dict(schema_version=1, backup=backup.relative_to(project).as_posix(),
+                    entries=states)
+        checked_backup(project, info)
+        if any(object_state(project, relative) != state
+               for relative, state in zip(ROOTS + (LOCK,), states)):
+            raise Invalid('Current installation changed during backup; replacement blocked')
+        atomic_json(safe_path(project, JOURNAL), info)
     except BaseException:
         shutil.rmtree(backup)
         raise

@@ -158,18 +158,11 @@ class GitPinTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
 
     def test_interrupted_journal_blocks_pin_until_recovery(self):
-        self.pin()
+        newer = self.make_source('recovery-new-pin', '0.2.0')
+        commits = {A: self.objects(self.source), B: self.objects(newer)}
+        self.pin(commits=commits)
         before = self.snapshot()
-        backup = self.project / '.agents/editorial-backup-pin-test'
-        backup.mkdir()
-        for i, rel in enumerate(m.ROOTS + (m.LOCK,)):
-            original = self.project / rel
-            if original.is_dir():
-                shutil.copytree(original, backup / str(i))
-            else:
-                shutil.copy2(original, backup / str(i))
-        (self.project / m.JOURNAL).write_text(json.dumps({'backup': '.agents/editorial-backup-pin-test'}))
-        (self.project / m.ROOTS[0] / 'SKILL.md').write_text('interrupted')
+        base.RecoveryTests.interrupt(self, lambda: self.pin(B, commits))
         with self.assertRaisesRegex(m.Invalid, 'Unfinished transaction'):
             self.pin()
         m.recover(self.project)
@@ -260,16 +253,8 @@ class GitPinTests(unittest.TestCase):
     def test_pinned_interrupted_transaction_blocks_then_recovers(self):
         self.pin()
         before = self.snapshot()
-        backup = self.project / '.agents/editorial-backup-pin-test'
-        backup.mkdir()
-        for index, relative in enumerate(m.ROOTS + (m.LOCK,)):
-            src = self.project / relative
-            if src.is_dir():
-                shutil.copytree(src, backup / str(index))
-            else:
-                shutil.copy2(src, backup / str(index))
-        (self.project / m.JOURNAL).write_text(json.dumps({'backup': backup.relative_to(self.project).as_posix()}))
-        (self.project / m.ROOTS[0] / 'SKILL.md').write_text('interrupted')
+        newer = self.make_source('interrupted-pin', '0.2.0')
+        base.RecoveryTests.interrupt(self, lambda: self.pin(B, {A: self.objects(self.source), B: self.objects(newer)}))
         (self.project / m.LOCK).unlink()
         interrupted = self.snapshot()
         with self.assertRaisesRegex(m.Invalid, 'Unfinished transaction'):
@@ -278,6 +263,20 @@ class GitPinTests(unittest.TestCase):
         self.assertEqual('restored', m.recover(self.project))
         self.assertEqual(before, self.snapshot())
         m.check(self.project)
+
+    def test_real_backup_validation_before_pinned_recovery(self):
+        self.pin()
+        newer = self.make_source('damaged-pin', '0.2.0')
+        backup = base.RecoveryTests.interrupt(self, lambda: self.pin(B, {A: self.objects(self.source), B: self.objects(newer)}))
+        shutil.rmtree(backup / '1')
+        base.RecoveryTests.assert_blocked_preserved(self)
+
+    def test_legacy_pinned_journal_does_not_delete_current(self):
+        self.pin()
+        newer = self.make_source('legacy-pin', '0.2.0')
+        backup = base.RecoveryTests.interrupt(self, lambda: self.pin(B, {A: self.objects(self.source), B: self.objects(newer)}))
+        (self.project / m.JOURNAL).write_text(json.dumps({'backup': backup.relative_to(self.project).as_posix()}))
+        base.RecoveryTests.assert_blocked_preserved(self)
 
     def test_cli_rejects_mixed_candidate_and_commit(self):
         before = self.snapshot()
@@ -318,18 +317,15 @@ class GitPinTests(unittest.TestCase):
     def test_recover_interrupted_pin_state_after_operation_marker_cleanup(self):
         self.pin()
         before = self.snapshot()
-        backup = self.project / '.agents/editorial-backup-pinsynthetic'
-        backup.mkdir()
-        for index, relative in enumerate(m.ROOTS + (m.LOCK,)):
-            src, dst = self.project / relative, backup / str(index)
-            if src.is_dir():
-                shutil.copytree(src, dst)
-            else:
-                shutil.copy2(src, dst)
-        m.atomic_json(self.project / m.JOURNAL, {'backup': backup.relative_to(self.project).as_posix()})
-        (self.project / m.ROOTS[0] / 'SKILL.md').write_text('interrupted write')
+        newer = self.make_source('marker-recovery-pin', '0.2.0')
+        base.RecoveryTests.interrupt(self, lambda: self.pin(B, {A: self.objects(self.source), B: self.objects(newer)}))
         (self.project / m.LOCK).unlink()
-        # Fixture models an interrupted process after operator-confirmed marker cleanup.
+        marker = self.project / m.OPERATION_LOCK
+        marker.write_text('stopped worker')
+        with self.assertRaisesRegex(m.Invalid, 'Active operation lock'):
+            m.recover(self.project)
+        # The worker is stopped; only its exclusive marker is removed.
+        marker.unlink()
         pending = self.snapshot()
         with self.assertRaisesRegex(m.Invalid, 'Unfinished transaction'):
             m.check(self.project)

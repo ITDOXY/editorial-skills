@@ -223,5 +223,224 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(m.Invalid, 'PyYAML'):
                 m.profile(self.project)
 
+
+
+class RecoveryTests(unittest.TestCase):
+    setUp = InstallerTests.setUp
+    write_profile = InstallerTests.write_profile
+    make_source = InstallerTests.make_source
+    snapshot = InstallerTests.snapshot
+
+    def filesystem_state(self):
+        result = {}
+        for path in self.project.rglob('*'):
+            key = path.relative_to(self.project).as_posix()
+            if path.is_symlink():
+                result[key] = ('symlink', str(path.readlink()))
+            elif path.is_file():
+                result[key] = ('file', path.read_bytes())
+            elif path.is_dir():
+                result[key] = ('directory',)
+        return result
+
+    def interrupt(self, callback=None):
+        if callback is None:
+            newer = self.make_source('recovery-new', '0.2.0')
+            callback = lambda: m.install(self.project, newer)
+        real_copy = m.shutil.copytree
+        def fail(src, dst, *args, **kwargs):
+            if Path(dst) == self.project / m.ROOTS[1]:
+                raise OSError('interrupted second Skill')
+            return real_copy(src, dst, *args, **kwargs)
+        with patch.object(m.shutil, 'copytree', side_effect=fail), \
+                patch.object(m, '_recover', side_effect=OSError('recovery unavailable')):
+            with self.assertRaisesRegex(OSError, 'recovery unavailable'):
+                callback()
+        self.assertTrue((self.project / m.JOURNAL).is_file())
+        self.assertFalse((self.project / m.OPERATION_LOCK).exists())
+        return self.project / json.loads((self.project / m.JOURNAL).read_text())['backup']
+
+    def assert_blocked_preserved(self):
+        before = RecoveryTests.filesystem_state(self)
+        error = None
+        try:
+            m.recover(self.project)
+        except Exception as caught:
+            error = caught
+        self.assertIsInstance(error, m.Invalid, 'Unverifiable recovery must explicitly refuse')
+        self.assertEqual(before, RecoveryTests.filesystem_state(self))
+
+    def damaged(self, change):
+        m.install(self.project, self.source)
+        backup = self.interrupt()
+        change(backup)
+        self.assert_blocked_preserved()
+
+    def test_missing_backup_preserves_current_data_and_journal(self):
+        self.damaged(shutil.rmtree)
+
+    def test_empty_backup_preserves_current_data_and_journal(self):
+        def empty(backup):
+            for path in backup.iterdir():
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        self.damaged(empty)
+
+    def test_missing_skill_backup_preserves_current_data(self):
+        self.damaged(lambda backup: shutil.rmtree(backup / '1'))
+
+    def test_missing_lock_backup_preserves_current_data(self):
+        self.damaged(lambda backup: (backup / '2').unlink())
+
+    def test_changed_backup_bytes_preserve_current_data(self):
+        self.damaged(lambda backup: (backup / '0/SKILL.md').write_text('damaged'))
+
+    def test_wrong_backup_type_preserves_current_data(self):
+        def change(backup):
+            shutil.rmtree(backup / '0')
+            (backup / '0').write_text('wrong type')
+        self.damaged(change)
+
+    def test_extra_backup_entry_preserves_current_data(self):
+        self.damaged(lambda backup: (backup / 'unexpected').write_text('extra'))
+
+    def test_symlink_backup_preserves_current_data(self):
+        def change(backup):
+            outside = self.base / 'outside'
+            outside.mkdir()
+            shutil.rmtree(backup)
+            backup.symlink_to(outside, target_is_directory=True)
+        self.damaged(change)
+
+    def test_nested_backup_symlink_preserves_current_data(self):
+        def change(backup):
+            outside = self.base / 'sentinel'
+            outside.write_text('do not follow or change')
+            (backup / '0/SKILL.md').unlink()
+            (backup / '0/SKILL.md').symlink_to(outside)
+        self.damaged(change)
+
+    def test_legacy_journal_preserves_current_data_and_backup(self):
+        def change(backup):
+            (self.project / m.JOURNAL).write_text(json.dumps({'backup': backup.relative_to(self.project).as_posix()}))
+        self.damaged(change)
+
+    def test_unknown_journal_version_preserves_current_data(self):
+        def change(backup):
+            path = self.project / m.JOURNAL
+            value = json.loads(path.read_text())
+            value['schema_version'] = 99
+            path.write_text(json.dumps(value))
+        self.damaged(change)
+
+    def test_invalid_journal_mapping_preserves_current_data(self):
+        self.damaged(lambda backup: (self.project / m.JOURNAL).write_text('[]'))
+
+    def test_incomplete_state_description_preserves_current_data(self):
+        def change(backup):
+            path = self.project / m.JOURNAL
+            value = json.loads(path.read_text())
+            value['entries'] = []
+            path.write_text(json.dumps(value))
+        self.damaged(change)
+
+    def test_current_lock_symlink_blocks_before_any_target_delete(self):
+        m.install(self.project, self.source)
+        self.interrupt()
+        outside = self.base / 'untouched-lock'
+        outside.write_text('outside content')
+        (self.project / m.LOCK).unlink()
+        (self.project / m.LOCK).symlink_to(outside)
+        self.assert_blocked_preserved()
+        self.assertEqual('outside content', outside.read_text())
+
+    def test_first_install_recovery_restores_original_absence(self):
+        before = self.snapshot()
+        self.interrupt(lambda: m.install(self.project, self.source))
+        self.assertEqual('restored', m.recover(self.project))
+        self.assertEqual(before, self.snapshot())
+        self.assertTrue(all(not (self.project / root).exists() for root in m.ROOTS + (m.LOCK,)))
+
+    def test_adopted_one_skill_without_lock_restored_exactly(self):
+        directory = self.project / m.ROOTS[0]
+        directory.mkdir(parents=True)
+        (directory / 'SKILL.md').write_text('original unmanaged instruction')
+        adoption = self.base / 'adoption.json'
+        adoption.write_text(json.dumps({'files': m.installed_files(self.project)}))
+        before = self.snapshot()
+        self.interrupt(lambda: m.install(self.project, self.source, adoption))
+        self.assertEqual('restored', m.recover(self.project))
+        self.assertEqual(before, self.snapshot())
+        self.assertFalse((self.project / m.ROOTS[1]).exists())
+        self.assertFalse((self.project / m.LOCK).exists())
+
+    def test_bad_restored_bytes_retain_backup_and_allow_retry(self):
+        m.install(self.project, self.source)
+        before = self.snapshot()
+        backup = self.interrupt()
+        saved = {p.relative_to(backup).as_posix(): p.read_bytes() for p in backup.rglob('*') if p.is_file()}
+        real_copy = m.shutil.copytree
+        def corrupt(src, dst, *args, **kwargs):
+            value = real_copy(src, dst, *args, **kwargs)
+            if Path(dst) == self.project / m.ROOTS[0]:
+                (Path(dst) / 'SKILL.md').write_text('incorrect restored bytes')
+            return value
+        with patch.object(m.shutil, 'copytree', side_effect=corrupt):
+            with self.assertRaises(m.Invalid):
+                m.recover(self.project)
+        self.assertTrue((self.project / m.JOURNAL).exists())
+        self.assertEqual(saved, {p.relative_to(backup).as_posix(): p.read_bytes() for p in backup.rglob('*') if p.is_file()})
+        self.assertEqual('restored', m.recover(self.project))
+        self.assertEqual(before, self.snapshot())
+
+    def test_restore_copy_error_keeps_backup_for_retry(self):
+        m.install(self.project, self.source)
+        before = self.snapshot()
+        backup = self.interrupt()
+        real_copy = m.shutil.copytree
+        def fail(src, dst, *args, **kwargs):
+            if Path(dst) == self.project / m.ROOTS[0]:
+                raise OSError('restore copy error')
+            return real_copy(src, dst, *args, **kwargs)
+        with patch.object(m.shutil, 'copytree', side_effect=fail):
+            with self.assertRaisesRegex(OSError, 'restore copy error'):
+                m.recover(self.project)
+        self.assertTrue((self.project / m.JOURNAL).exists())
+        self.assertTrue(backup.is_dir())
+        self.assertEqual('restored', m.recover(self.project))
+        self.assertEqual(before, self.snapshot())
+
+    def test_cleanup_error_keeps_journal_and_verified_current_state(self):
+        m.install(self.project, self.source)
+        before = self.snapshot()
+        backup = self.interrupt()
+        real_remove = m.shutil.rmtree
+        def fail(path, *args, **kwargs):
+            if Path(path) == backup:
+                raise OSError('backup cleanup error')
+            return real_remove(path, *args, **kwargs)
+        with patch.object(m.shutil, 'rmtree', side_effect=fail):
+            with self.assertRaisesRegex(OSError, 'backup cleanup error'):
+                m.recover(self.project)
+        self.assertTrue((self.project / m.JOURNAL).exists())
+        self.assertTrue(backup.is_dir())
+        self.assertEqual('restored', m.recover(self.project))
+        self.assertEqual(before, self.snapshot())
+
+    def test_corrupt_backup_during_preparation_never_replaces_current(self):
+        m.install(self.project, self.source)
+        before = self.snapshot()
+        newer = self.make_source('newer', '0.2.0')
+        real_copy = m.shutil.copytree
+        def corrupt(src, dst, *args, **kwargs):
+            value = real_copy(src, dst, *args, **kwargs)
+            if Path(src) == self.project / m.ROOTS[0]:
+                (Path(dst) / 'SKILL.md').write_text('bad backup copy')
+            return value
+        with patch.object(m.shutil, 'copytree', side_effect=corrupt):
+            with self.assertRaises(m.Invalid):
+                m.install(self.project, newer)
+        self.assertEqual(before, self.snapshot())
+
+
 if __name__ == '__main__':
     unittest.main()
