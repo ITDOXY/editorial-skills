@@ -18,10 +18,13 @@ import sys
 import tempfile
 
 SKILLS = ('research', 'article-review')
+SCENARIO_SKILLS = ('article-update', 'article-from-sources', 'article-from-topic')
+ALL_SKILLS = SKILLS + SCENARIO_SKILLS
 LOCK = '.agents/editorial-skills.lock.json'
 JOURNAL = '.agents/editorial-skills.transaction.json'
 OPERATION_LOCK = '.editorial-skills.operation.lock'
 ROOTS = tuple('.agents/skills/' + name for name in SKILLS)
+ALL_ROOTS = tuple('.agents/skills/' + name for name in ALL_SKILLS)
 POLICIES = ('research_policy', 'editorial_style', 'approval_policy', 'quality_policy', 'testing_profile')
 FIELDS = ('profile_schema_version', 'dossier_schema_version', 'content_root', 'dossier_root', 'language') + POLICIES
 
@@ -205,7 +208,7 @@ def committed_source(source, commit, repository=None):
         selected = set(manifest['files'])
         # Include undeclared managed files as well so package() rejects extra payloads.
         for name in entries:
-            if any(name == 'skills/' + skill or name.startswith('skills/' + skill + '/') for skill in SKILLS):
+            if any(name == 'skills/' + skill or name.startswith('skills/' + skill + '/') for skill in ALL_SKILLS):
                 selected.add(name)
         for name in sorted(selected):
             target = safe_path(snapshot, name)
@@ -256,22 +259,26 @@ def package(source):
             raise Invalid('Invalid SHA-256 for ' + relative)
         if not path.is_file() or sha(path) != digest:
             raise Invalid('Package hash mismatch: ' + relative)
+    skill_parents = {key.split('/')[1] for key in manifest['files'] if key.startswith('skills/') and len(key.split('/')) > 1}
+    if skill_parents not in (set(SKILLS), set(ALL_SKILLS)):
+        raise Invalid('Expected the core skills or the complete scenario bundle')
+    if {path.name for path in safe_path(source, 'skills').iterdir()} != skill_parents:
+        raise Invalid('Unexpected or undeclared skill directories')
     installed = {}
-    for name in SKILLS:
+    for name in ALL_SKILLS:
+        if name not in skill_parents:
+            continue
         prefix = 'skills/' + name
         actual = inventory(source, prefix)
         declared = {key: val for key, val in manifest['files'].items() if key.startswith(prefix + '/')}
         if actual != declared or prefix + '/SKILL.md' not in actual:
             raise Invalid('Incomplete or undeclared skill files: ' + name)
         installed.update({'.agents/' + key: val for key, val in actual.items()})
-    extras = {key.split('/')[1] for key in manifest['files'] if key.startswith('skills/') and len(key.split('/')) > 1} - set(SKILLS)
-    if extras:
-        raise Invalid('Unexpected skill directories')
     return manifest, installed, sha(manifest_path)
 
-def installed_files(project):
+def installed_files(project, roots=ROOTS):
     result = {}
-    for prefix in ROOTS:
+    for prefix in roots:
         if safe_path(project, prefix).exists():
             result.update(inventory(project, prefix))
     return result
@@ -298,12 +305,17 @@ def validate_lock(project, data):
             raise Invalid('Unsupported installed ' + key)
     if not isinstance(data.get('version'), str) or not data['version']:
         raise Invalid('Missing installed package version')
+    roots = ALL_ROOTS if any(key.startswith(tuple(root + '/' for root in ALL_ROOTS[len(ROOTS):]))
+                             for key in data['files']) else ROOTS
+    if any(root + '/SKILL.md' not in data['files'] for root in roots):
+        raise Invalid('Lock contains an incomplete skill bundle')
     for key in data['files']:
         safe_path(project, key)
-        if not any(key.startswith(root + '/') for root in ROOTS):
+        if not any(key.startswith(root + '/') for root in roots):
             raise Invalid('Lock contains out-of-scope file')
-    if installed_files(project) != data['files']:
+    if installed_files(project, roots) != data['files']:
         raise Invalid('Local skill changes or untracked files detected; preserve them before updating')
+    return roots
 
 def atomic_json(path, value):
     descriptor, temporary_name = tempfile.mkstemp(prefix=path.name + '.', suffix='.tmp', dir=path.parent)
@@ -344,10 +356,11 @@ def object_state(project, relative):
 def checked_backup(project, info):
     if not isinstance(info, dict) or set(info) != {'schema_version', 'backup', 'entries'}:
         raise Invalid('Unverifiable recovery journal: versioned backup metadata required')
-    if type(info['schema_version']) is not int or info['schema_version'] != 1:
+    if type(info['schema_version']) is not int or info['schema_version'] not in (1, 2):
         raise Invalid('Unsupported recovery journal version')
+    paths = (ROOTS if info['schema_version'] == 1 else ALL_ROOTS) + (LOCK,)
     states = info['entries']
-    if not isinstance(states, list) or len(states) != len(ROOTS) + 1:
+    if not isinstance(states, list) or len(states) != len(paths):
         raise Invalid('Incomplete recovery state description')
     for state in states:
         if not isinstance(state, dict) or state.get('kind') not in ('absent', 'file', 'directory'):
@@ -371,7 +384,7 @@ def checked_backup(project, info):
     for index, state in enumerate(states):
         if object_state(project, name + '/' + str(index)) != state:
             raise Invalid('Recovery backup type or checksum mismatch')
-    return backup, states
+    return backup, states, paths
 
 
 def _recover(project):
@@ -379,11 +392,11 @@ def _recover(project):
     if not journal.exists():
         raise Invalid('No unfinished transaction')
     info = read_json(journal)
-    backup, states = checked_backup(project, info)
+    backup, states, paths = checked_backup(project, info)
     # Validate every current target before the first destructive operation.
-    for relative in ROOTS + (LOCK,):
+    for relative in paths:
         object_state(project, relative)
-    for index, relative in enumerate(ROOTS + (LOCK,)):
+    for index, relative in enumerate(paths):
         target = safe_path(project, relative)
         saved = safe_path(backup, str(index))
         if target.is_dir():
@@ -395,7 +408,7 @@ def _recover(project):
         elif states[index]['kind'] == 'file':
             shutil.copy2(saved, target)
     if any(object_state(project, relative) != state
-           for relative, state in zip(ROOTS + (LOCK,), states)):
+           for relative, state in zip(paths, states)):
         raise Invalid('Restored state verification failed; recovery evidence retained')
     # Keep the journal when backup cleanup fails, including partial cleanup.
     shutil.rmtree(backup)
@@ -413,46 +426,53 @@ def install(project, source, adopt=None, _identity=None):
                                    candidate_manifest_sha256=identity)
     desired = dict(provenance, version=manifest['version'], profile_schema_version=1,
                    dossier_schema_version=1, files=files)
+    desired_roots = ALL_ROOTS if ALL_ROOTS[-1] + '/SKILL.md' in files else ROOTS
+    previous_roots = ()
     if lock_path.exists():
         existing = read_json(lock_path)
-        validate_lock(project, existing)
+        previous_roots = validate_lock(project, existing)
         if existing == desired:
             return 'unchanged'
-    elif any(safe_path(project, root).exists() for root in ROOTS):
+    new_roots = tuple(root for root in desired_roots if root not in previous_roots)
+    if any(safe_path(project, root).exists() for root in new_roots):
         if adopt is None:
-            raise Invalid('Existing unowned skill directories; explicit --adopt-manifest required')
+            raise Invalid('Existing unowned skill directories require --adopt-manifest')
         adoption = read_json(adopt)
-        if not isinstance(adoption, dict) or adoption.get('files') != installed_files(project):
+        if not isinstance(adoption, dict) or adoption.get('files') != installed_files(project, new_roots):
             raise Invalid('Adoption manifest does not match existing skills exactly')
+    roots = ALL_ROOTS if ALL_ROOTS in (previous_roots, desired_roots) else ROOTS
+    paths = roots + (LOCK,)
     agents = safe_path(project, '.agents')
     agents.mkdir(exist_ok=True)
     safe_path(project, '.agents/skills').mkdir(exist_ok=True)
-    states = [object_state(project, relative) for relative in ROOTS + (LOCK,)]
+    states = [object_state(project, relative) for relative in paths]
     backup = Path(tempfile.mkdtemp(prefix='editorial-backup-', dir=agents))
     try:
-        for index, relative in enumerate(ROOTS + (LOCK,)):
+        for index, relative in enumerate(paths):
             original = safe_path(project, relative)
             saved = backup / str(index)
             if original.is_dir():
                 shutil.copytree(original, saved)
             elif original.exists():
                 shutil.copy2(original, saved)
-        info = dict(schema_version=1, backup=backup.relative_to(project).as_posix(),
+        info = dict(schema_version=2 if roots == ALL_ROOTS else 1,
+                    backup=backup.relative_to(project).as_posix(),
                     entries=states)
         checked_backup(project, info)
         if any(object_state(project, relative) != state
-               for relative, state in zip(ROOTS + (LOCK,), states)):
+               for relative, state in zip(paths, states)):
             raise Invalid('Current installation changed during backup; replacement blocked')
         atomic_json(safe_path(project, JOURNAL), info)
     except BaseException:
         shutil.rmtree(backup)
         raise
     try:
-        for name, relative in zip(SKILLS, ROOTS):
+        for relative in roots:
             target = safe_path(project, relative)
             if target.exists():
                 shutil.rmtree(target)
-            shutil.copytree(source / 'skills' / name, target)
+            if relative in desired_roots:
+                shutil.copytree(source / 'skills' / target.name, target)
         atomic_json(lock_path, desired)
         validate_lock(project, read_json(lock_path))
     except BaseException:

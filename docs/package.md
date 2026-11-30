@@ -1,11 +1,14 @@
 # Состав пакета
 
-editorial-skills содержит два Skill: research для исследования источников и article-review для проверки материалов по правилам проекта.
+editorial-skills содержит research и article-review для исследования и ревью, а также article-update, article-from-sources и article-from-topic для сценариев работы со статьями.
 
 ## Компоненты
 
 - skills/research/: инструкции, контракт профиля, правила доказательств и шесть шаблонов досье.
 - skills/article-review/: инструкции и чек-лист ревью.
+- skills/article-update/: исследование и согласованное обновление существующей статьи.
+- skills/article-from-sources/: создание черновика по предоставленным источникам.
+- skills/article-from-topic/: поиск источников по теме и создание черновика.
 - tools/editorial_package.py: установка, проверка, обновление, откат и восстановление.
 - examples/minimal-project/: минимальный Markdown-проект с вымышленным форматом FrameNote.
 - tests/: проверки установщика и Git-адаптера.
@@ -15,4 +18,4 @@ editorial-skills содержит два Skill: research для исследов
 
 ## Версии и контроль состава
 
-Версия пакета определяется в package-manifest.json. Версии профиля и досье — 1. package-manifest.json содержит SHA-256 16 устанавливаемых файлов, включая LICENSE/NOTICE обоих Skills. [package.json](package.json) содержит метаданные, хеши шести шаблонов и сведения о стандартном тексте лицензии.
+Версия пакета определяется в package-manifest.json. Версии профиля и досье — 1. package-manifest.json содержит SHA-256 26 устанавливаемых файлов, включая LICENSE/NOTICE каждого Skill. [package.json](package.json) содержит метаданные, хеши шести шаблонов и сведения о стандартном тексте лицензии.

@@ -2,7 +2,7 @@
 
 This synthetic project uses English articles, articles/ and dossiers/evidence/. All material describes fictional FrameNote and is intended for local checks.
 
-Install both project Skills into .agents/skills/ using the candidate instructions. In a fresh Local chat, confirm that Available skills shows research and article-review at this project root. Read those installed SKILL.md files.
+Install the package into `.agents/skills/` using the [installation guide](../../docs/install.md). With version 0.2.0, open a fresh Local chat and confirm that Available skills lists all five entries under this project root: `research`, `article-review`, `article-update`, `article-from-sources`, and `article-from-topic`. Read the installed `research` and `article-review` Skill instructions before running the example below.
 
 Ask research to inspect articles/framenote.md for applicability to version 2.0 using sources/framenote-v2.md. Preserve the article until a specific update plan is approved. Expect a reconstructed dossier, English findings and separate existing_article/found_now sources.
 
