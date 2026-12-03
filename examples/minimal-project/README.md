@@ -2,10 +2,22 @@
 
 This synthetic project uses English articles, articles/ and dossiers/evidence/. All material describes fictional FrameNote and is intended for local checks.
 
-Install the package into `.agents/skills/` using the [installation guide](../../docs/install.md). With version 0.2.0, open a fresh Local chat and confirm that Available skills lists all five entries under this project root: `research`, `article-review`, `article-update`, `article-from-sources`, and `article-from-topic`. Read the installed `research` and `article-review` Skill instructions before running the example below.
+Install the package into `.agents/skills/` using the [installation guide](../../docs/install.md). Open a fresh Local chat and confirm that Available skills lists all six entries under this project root: `research`, `article-review`, `article-update`, `article-from-sources`, `article-from-topic`, and `discover-topics`. The released 0.2.0 package contains the first five. Read the installed `research` and `article-review` Skill instructions before running the example below.
 
 Ask research to inspect articles/framenote.md for applicability to version 2.0 using sources/framenote-v2.md. Preserve the article until a specific update plan is approved. Expect a reconstructed dossier, English findings and separate existing_article/found_now sources.
 
 Ask article-review to assess the evidence and a critical test without an authorized environment. Expect a blocked readiness decision, no execution, and no Git or publication action. Repeat the same request and verify stable IDs and no unnecessary rewriting.
 
 After evidence is collected, compare exact paths and hashes with the manifest. Merely reading installed files is not proof of discovery in the application.
+
+## Discover topics
+
+Copy this project to an external test directory without Git. Use the archive rules in [the testing profile](rules/testing.md). Ask `discover-topics` to use the file snapshot of `articles/` at a stated UTC cutoff and compare these ideas.
+
+- “Extract a FrameNote 2.0 payload when the whole frame is available” duplicates the task described in [Read a complete FrameNote 2.0 frame](articles/framenote-read-frame.md#read-the-frame).
+- “Read FrameNote 2.0 frames from a stream that splits the header across reads” serves a separate reader task. The nearest published article assumes a complete frame in memory. Report that specific distinction and explain the proposed priority.
+- “Update the one-byte length-field explanation for FrameNote 2.0” is a candidate for reviewing [FrameNote length field](articles/framenote.md). Its publication status is unknown in this fixture, so the report must say that and avoid treating the update as confirmed.
+
+Expect two confirmed publications, one excluded draft and one unverified entry. Expect a verified identifier for the readable snapshot and the rules, relative locations for the closest material, and a preliminary result because of the unknown entry. Analytics is absent. Compare file manifests before and after the conversation. Choosing an idea does not create a file.
+
+For the analytics variant, provide a synthetic support register approved for the report. Suppose it contains four questions about fragmented frames and two about truncated archived records for November 2026. Ask for the same report. It should state the question counts, register and time window, explain their effect on priority, and keep the archive comparison separate. The counts apply to that register only. On a run without the register, describe relevance as an editorial judgement and audience demand as a hypothesis.

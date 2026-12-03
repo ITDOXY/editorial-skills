@@ -19,12 +19,16 @@ import tempfile
 
 SKILLS = ('research', 'article-review')
 SCENARIO_SKILLS = ('article-update', 'article-from-sources', 'article-from-topic')
-ALL_SKILLS = SKILLS + SCENARIO_SKILLS
+FIVE_SKILLS = SKILLS + SCENARIO_SKILLS
+ALL_SKILLS = FIVE_SKILLS + ('discover-topics',)
 LOCK = '.agents/editorial-skills.lock.json'
 JOURNAL = '.agents/editorial-skills.transaction.json'
 OPERATION_LOCK = '.editorial-skills.operation.lock'
 ROOTS = tuple('.agents/skills/' + name for name in SKILLS)
-ALL_ROOTS = tuple('.agents/skills/' + name for name in ALL_SKILLS)
+FIVE_ROOTS = tuple('.agents/skills/' + name for name in FIVE_SKILLS)
+ALL_ROOTS = FIVE_ROOTS + ('.agents/skills/discover-topics',)
+# Journal entries are positional. Never change the roots of an existing format.
+JOURNAL_ROOTS = {1: ROOTS, 2: FIVE_ROOTS, 3: ALL_ROOTS}
 POLICIES = ('research_policy', 'editorial_style', 'approval_policy', 'quality_policy', 'testing_profile')
 FIELDS = ('profile_schema_version', 'dossier_schema_version', 'content_root', 'dossier_root', 'language') + POLICIES
 
@@ -260,8 +264,8 @@ def package(source):
         if not path.is_file() or sha(path) != digest:
             raise Invalid('Package hash mismatch: ' + relative)
     skill_parents = {key.split('/')[1] for key in manifest['files'] if key.startswith('skills/') and len(key.split('/')) > 1}
-    if skill_parents not in (set(SKILLS), set(ALL_SKILLS)):
-        raise Invalid('Expected the core skills or the complete scenario bundle')
+    if skill_parents not in (set(SKILLS), set(FIVE_SKILLS), set(ALL_SKILLS)):
+        raise Invalid('Expected a supported bundle of two, five or six skills')
     if {path.name for path in safe_path(source, 'skills').iterdir()} != skill_parents:
         raise Invalid('Unexpected or undeclared skill directories')
     installed = {}
@@ -282,6 +286,13 @@ def installed_files(project, roots=ROOTS):
         if safe_path(project, prefix).exists():
             result.update(inventory(project, prefix))
     return result
+
+def bundle_roots(files):
+    roots = tuple(root for root in ALL_ROOTS if root + '/SKILL.md' in files)
+    if roots not in JOURNAL_ROOTS.values():
+        raise Invalid('Lock contains an incomplete skill bundle')
+    return roots
+
 
 def validate_lock(project, data):
     if not isinstance(data, dict) or not isinstance(data.get('files'), dict):
@@ -305,10 +316,7 @@ def validate_lock(project, data):
             raise Invalid('Unsupported installed ' + key)
     if not isinstance(data.get('version'), str) or not data['version']:
         raise Invalid('Missing installed package version')
-    roots = ALL_ROOTS if any(key.startswith(tuple(root + '/' for root in ALL_ROOTS[len(ROOTS):]))
-                             for key in data['files']) else ROOTS
-    if any(root + '/SKILL.md' not in data['files'] for root in roots):
-        raise Invalid('Lock contains an incomplete skill bundle')
+    roots = bundle_roots(data['files'])
     for key in data['files']:
         safe_path(project, key)
         if not any(key.startswith(root + '/') for root in roots):
@@ -356,9 +364,10 @@ def object_state(project, relative):
 def checked_backup(project, info):
     if not isinstance(info, dict) or set(info) != {'schema_version', 'backup', 'entries'}:
         raise Invalid('Unverifiable recovery journal: versioned backup metadata required')
-    if type(info['schema_version']) is not int or info['schema_version'] not in (1, 2):
+    version = info['schema_version']
+    if type(version) is not int or version not in JOURNAL_ROOTS:
         raise Invalid('Unsupported recovery journal version')
-    paths = (ROOTS if info['schema_version'] == 1 else ALL_ROOTS) + (LOCK,)
+    paths = JOURNAL_ROOTS[version] + (LOCK,)
     states = info['entries']
     if not isinstance(states, list) or len(states) != len(paths):
         raise Invalid('Incomplete recovery state description')
@@ -426,7 +435,7 @@ def install(project, source, adopt=None, _identity=None):
                                    candidate_manifest_sha256=identity)
     desired = dict(provenance, version=manifest['version'], profile_schema_version=1,
                    dossier_schema_version=1, files=files)
-    desired_roots = ALL_ROOTS if ALL_ROOTS[-1] + '/SKILL.md' in files else ROOTS
+    desired_roots = bundle_roots(files)
     previous_roots = ()
     if lock_path.exists():
         existing = read_json(lock_path)
@@ -440,7 +449,10 @@ def install(project, source, adopt=None, _identity=None):
         adoption = read_json(adopt)
         if not isinstance(adoption, dict) or adoption.get('files') != installed_files(project, new_roots):
             raise Invalid('Adoption manifest does not match existing skills exactly')
-    roots = ALL_ROOTS if ALL_ROOTS in (previous_roots, desired_roots) else ROOTS
+    # Supported bundles are nested, so the larger set covers both install and rollback.
+    roots = max(previous_roots, desired_roots, key=len)
+    journal_version = next(version for version, known_roots in JOURNAL_ROOTS.items()
+                           if known_roots == roots)
     paths = roots + (LOCK,)
     agents = safe_path(project, '.agents')
     agents.mkdir(exist_ok=True)
@@ -455,7 +467,7 @@ def install(project, source, adopt=None, _identity=None):
                 shutil.copytree(original, saved)
             elif original.exists():
                 shutil.copy2(original, saved)
-        info = dict(schema_version=2 if roots == ALL_ROOTS else 1,
+        info = dict(schema_version=journal_version,
                     backup=backup.relative_to(project).as_posix(),
                     entries=states)
         checked_backup(project, info)
