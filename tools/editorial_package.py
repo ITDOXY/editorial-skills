@@ -20,15 +20,17 @@ import tempfile
 SKILLS = ('research', 'article-review')
 SCENARIO_SKILLS = ('article-update', 'article-from-sources', 'article-from-topic')
 FIVE_SKILLS = SKILLS + SCENARIO_SKILLS
-ALL_SKILLS = FIVE_SKILLS + ('discover-topics',)
+SIX_SKILLS = FIVE_SKILLS + ('discover-topics',)
+ALL_SKILLS = SIX_SKILLS + ('content-audit',)
 LOCK = '.agents/editorial-skills.lock.json'
 JOURNAL = '.agents/editorial-skills.transaction.json'
 OPERATION_LOCK = '.editorial-skills.operation.lock'
 ROOTS = tuple('.agents/skills/' + name for name in SKILLS)
 FIVE_ROOTS = tuple('.agents/skills/' + name for name in FIVE_SKILLS)
-ALL_ROOTS = FIVE_ROOTS + ('.agents/skills/discover-topics',)
+SIX_ROOTS = FIVE_ROOTS + ('.agents/skills/discover-topics',)
+ALL_ROOTS = SIX_ROOTS + ('.agents/skills/content-audit',)
 # Journal entries are positional. Never change the roots of an existing format.
-JOURNAL_ROOTS = {1: ROOTS, 2: FIVE_ROOTS, 3: ALL_ROOTS}
+JOURNAL_ROOTS = {1: ROOTS, 2: FIVE_ROOTS, 3: SIX_ROOTS, 4: ALL_ROOTS}
 POLICIES = ('research_policy', 'editorial_style', 'approval_policy', 'quality_policy', 'testing_profile')
 FIELDS = ('profile_schema_version', 'dossier_schema_version', 'content_root', 'dossier_root', 'language') + POLICIES
 
@@ -264,8 +266,8 @@ def package(source):
         if not path.is_file() or sha(path) != digest:
             raise Invalid('Package hash mismatch: ' + relative)
     skill_parents = {key.split('/')[1] for key in manifest['files'] if key.startswith('skills/') and len(key.split('/')) > 1}
-    if skill_parents not in (set(SKILLS), set(FIVE_SKILLS), set(ALL_SKILLS)):
-        raise Invalid('Expected a supported bundle of two, five or six skills')
+    if skill_parents not in (set(SKILLS), set(FIVE_SKILLS), set(SIX_SKILLS), set(ALL_SKILLS)):
+        raise Invalid('Expected a supported bundle of two, five, six or seven skills')
     if {path.name for path in safe_path(source, 'skills').iterdir()} != skill_parents:
         raise Invalid('Unexpected or undeclared skill directories')
     installed = {}

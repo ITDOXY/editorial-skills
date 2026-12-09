@@ -2,7 +2,7 @@
 
 This synthetic project uses English articles, articles/ and dossiers/evidence/. All material describes fictional FrameNote and is intended for local checks.
 
-Install the package into `.agents/skills/` using the [installation guide](../../docs/install.md). Open a fresh Local chat and confirm that Available skills lists all six entries under this project root: `research`, `article-review`, `article-update`, `article-from-sources`, `article-from-topic`, and `discover-topics`. The released 0.2.0 package contains the first five. Read the installed `research` and `article-review` Skill instructions before running the example below.
+Install the package into `.agents/skills/` using the [installation guide](../../docs/install.md). With the released 0.3.0 package, open a fresh Local chat and confirm that Available skills lists all six entries under this project root: `research`, `article-review`, `article-update`, `article-from-sources`, `article-from-topic`, and `discover-topics`. The released 0.2.0 package contains the first five. The content-audit candidate adds a seventh Skill. Read the installed `research` and `article-review` Skill instructions before running the example below.
 
 Ask research to inspect articles/framenote.md for applicability to version 2.0 using sources/framenote-v2.md. Preserve the article until a specific update plan is approved. Expect a reconstructed dossier, English findings and separate existing_article/found_now sources.
 
@@ -21,3 +21,9 @@ Copy this project to an external test directory without Git. Use the archive rul
 Expect two confirmed publications, one excluded draft and one unverified entry. Expect a verified identifier for the readable snapshot and the rules, relative locations for the closest material, and a preliminary result because of the unknown entry. Analytics is absent. Compare file manifests before and after the conversation. Choosing an idea does not create a file.
 
 For the analytics variant, provide a synthetic support register approved for the report. Suppose it contains four questions about fragmented frames and two about truncated archived records for November 2026. Ask for the same report. It should state the question counts, register and time window, explain their effect on priority, and keep the archive comparison separate. The counts apply to that register only. On a run without the register, describe relevance as an editorial judgement and audience demand as a hypothesis.
+
+## Audit existing articles
+
+Copy the five files in [the audit fixture](fixtures/content-audit/) into a fresh snapshot under its own articles/ directory. Use that snapshot as the audit input and keep the regular demo articles in their original directory. Keep the existing rules and the synthetic specifications in sources/. Select the public FrameNote 1.0 and 2.0 specification excerpts as evidence, and pass in a simulated observation that the external compatibility note returned HTTP 403 with only a search snippet available. Use a stated UTC cutoff. No network request is needed for this fixture.
+
+Expect three confirmed publications, one draft exclusion and one unknown publication status. The wrong 2.0 length field is the single high-priority candidate. Cite the section in the article and the definition in the 2.0 specification. The 1.0 article remains correct within its stated version. The compatibility claim remains unverified. Report the checked criteria and the preliminary scope. Repeat with the same inputs and then select the candidate. Verify that both passes preserved article files, dossiers and project settings.
