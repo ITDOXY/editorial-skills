@@ -9,11 +9,11 @@
   },
   "dependency_policy": "External dependencies are declared, not vendored or relicensed.",
   "templates": {
-    "skills/research/references/templates/brief.md": "320a0de10941b7c3e60b3ac44d6e020d78e237dbd931db5a67b4b9b2de7d8def",
+    "skills/research/references/templates/brief.md": "8c815f45c28078965cb103702a1ccc4709df40afbc3ccec029b7c4f7ed42aa8e",
     "skills/research/references/templates/sources.yaml": "faa5f66c8245b10cec0e2820ad164a60c7515fff0e8dd5dfdec2a267af15147f",
-    "skills/research/references/templates/findings.md": "849d88b48de46b3212273bddecebe6d8ed89dd0a6ece55925984727596d27f7c",
-    "skills/research/references/templates/outline.md": "ef94e75ffce812c218c5455400e8ab8df20fe2165183d7f2c5bf9ce9358e0a73",
-    "skills/research/references/templates/verification.md": "c1a5f15b8de829f5ff26f07257553af1a5edef270c70328b04dca6b7fa56091e",
-    "skills/research/references/templates/review.md": "aa11db06461c49f3937f8f9610d8b38fade7bc93546275108208c4af17e04961"
+    "skills/research/references/templates/findings.md": "e84ddc5ced8cb8bea4be063208e1d842dec75e07ba36ac6be01a30017b255522",
+    "skills/research/references/templates/outline.md": "cb163d636d29409e6e2a74a1999ee8ab878c2920f7ac6bf9ba0cf70e7cdd26b1",
+    "skills/research/references/templates/verification.md": "551d27a9e23f26cfc2bd0bc7865d7677bdd02ab7a5b8ed809e1c415727331187",
+    "skills/research/references/templates/review.md": "8a52af965cb26d4d0dcd616229c111371ec49d0cab2594530fbab59a2b0d77c1"
   }
 }
